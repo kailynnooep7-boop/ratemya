@@ -166,7 +166,6 @@ def fetch_bybit_usdt_mmk_live():
 
 
 def get_usd_mmk_fast():
-    # Use fresh cache if under 120s, otherwise try quick live fetch with cache fallback
     if CACHE["usd_mmk"] is not None:
         buy_val, sell_val, ts = CACHE["usd_mmk"]
         if (time.time() - ts) < 120:
@@ -333,18 +332,18 @@ def generate_gold_image():
     TICAL_TO_OZ = 0.525
     TICAL_GRAMS = 16.329
 
-    k16_buy = xau_usd * TICAL_TO_OZ * usd_buy * gold_scale
-    k16_sell = xau_usd * TICAL_TO_OZ * usd_sell * gold_scale
+    k24_buy = xau_usd * TICAL_TO_OZ * usd_buy * gold_scale
+    k24_sell = xau_usd * TICAL_TO_OZ * usd_sell * gold_scale
 
-    k15_buy = k16_buy * (15 / 16)
-    k15_sell = k16_sell * (15 / 16)
+    k15_buy = k24_buy * (15 / 16)
+    k15_sell = k24_sell * (15 / 16)
 
-    gram_buy = k16_buy / TICAL_GRAMS
-    gram_sell = k16_sell / TICAL_GRAMS
+    gram_buy = k24_buy / TICAL_GRAMS
+    gram_sell = k24_sell / TICAL_GRAMS
 
     gold_rows = [
-        ("၁၆ ပဲရည် (အခေါက်ရွှေ - ၁ ကျပ်သား)", k16_buy, k16_sell),
-        ("၁၅ ပဲရည် (၁ ကျပ်သား)", k15_buy, k15_sell),
+        ("24K (အခေါက်ရွှေ - ၁ ကျပ်သား)", k24_buy, k24_sell),
+        ("15K (၁ ကျပ်သား)", k15_buy, k15_sell),
         ("အခေါက်ရွှေ (၁ ဂရမ်)", gram_buy, gram_sell),
     ]
 
@@ -373,8 +372,8 @@ def generate_gold_image():
 
     draw.rounded_rectangle([40, 125, W - 40, 220], radius=14, fill=CARD_BG, outline=GOLD_ACCENT, width=2)
     draw.text((60, 138), f"World Gold Spot: ${xau_usd:,.2f} / oz", fill=GOLD_ACCENT, font=box_label_font)
-    draw.text((60, 173), f"16K Buy: {k16_buy:,.0f} MMK", fill=GREEN_BUY, font=box_val_font)
-    draw.text((460, 173), f"16K Sell: {k16_sell:,.0f} MMK", fill=RED_SELL, font=box_val_font)
+    draw.text((60, 173), f"24K Buy: {k24_buy:,.0f} MMK", fill=GREEN_BUY, font=box_val_font)
+    draw.text((460, 173), f"24K Sell: {k24_sell:,.0f} MMK", fill=RED_SELL, font=box_val_font)
 
     draw.text((50, 250), "အမျိုးအစား (Weight/Purity)", fill=GOLD_ACCENT, font=header_font)
     draw.text((470, 250), "Buy (ဝယ်ဈေး)", fill=GREEN_BUY, font=header_font)
@@ -512,30 +511,3 @@ async def post_shutdown(app: Application):
         BG_TASK.cancel()
         try:
             await BG_TASK
-        except asyncio.CancelledError:
-            pass
-
-
-def main():
-    try:
-        start_health_server()
-        app = (
-            Application.builder()
-            .token(BOT_TOKEN)
-            .post_init(post_init)
-            .post_shutdown(post_shutdown)
-            .build()
-        )
-        app.add_handler(CommandHandler("rates", rates_command))
-        app.add_handler(CommandHandler("gold", gold_command))
-        app.add_error_handler(error_handler)
-        print("Bot is running...", flush=True)
-        app.run_polling(drop_pending_updates=True, allowed_updates=Update.ALL_TYPES)
-    except Exception:
-        print("FATAL ERROR IN BOT:", flush=True)
-        traceback.print_exc()
-        raise
-
-
-if __name__ == "__main__":
-    main()
