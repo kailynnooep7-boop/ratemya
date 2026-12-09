@@ -5,7 +5,7 @@ import asyncio
 import logging
 import traceback
 import threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from datetime import datetime, timezone, timedelta
 import requests
 from PIL import Image, ImageDraw, ImageFont
@@ -47,9 +47,9 @@ DEFAULT_FOREX = {
 }
 
 CACHE = {
-    "usd_mmk": None,
-    "forex": None,
-    "gold_spot": None,
+    "usd_mmk": None,      # (buy_val, sell_val, timestamp)
+    "forex": None,        # (rates_dict, timestamp)
+    "gold_spot": None,    # (xau_usd, timestamp)
 }
 IMG_LOCK = asyncio.Lock()
 BG_TASK = None
@@ -84,12 +84,13 @@ def load_font(size: int):
 class HealthHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
-        self.send_header("Content-type", "text/plain")
+        self.send_header("Content-type", "text/plain; charset=utf-8")
         self.end_headers()
         self.wfile.write(b"OK")
 
     def do_HEAD(self):
         self.send_response(200)
+        self.send_header("Content-type", "text/plain; charset=utf-8")
         self.end_headers()
 
     def log_message(self, format, *args):
@@ -97,7 +98,7 @@ class HealthHandler(BaseHTTPRequestHandler):
 
 
 def start_health_server():
-    server = HTTPServer(("0.0.0.0", PORT), HealthHandler)
+    server = ThreadingHTTPServer(("0.0.0.0", PORT), HealthHandler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
 
@@ -335,15 +336,15 @@ def generate_gold_image():
     k24_buy = xau_usd * TICAL_TO_OZ * usd_buy * gold_scale
     k24_sell = xau_usd * TICAL_TO_OZ * usd_sell * gold_scale
 
-    k15_buy = k24_buy * (15 / 16)
-    k15_sell = k24_sell * (15 / 16)
+    k22_5_buy = k24_buy * (22.5 / 24.0)
+    k22_5_sell = k24_sell * (22.5 / 24.0)
 
     gram_buy = k24_buy / TICAL_GRAMS
     gram_sell = k24_sell / TICAL_GRAMS
 
     gold_rows = [
         ("24K (အခေါက်ရွှေ - ၁ ကျပ်သား)", k24_buy, k24_sell),
-        ("15K (၁ ကျပ်သား)", k15_buy, k15_sell),
+        ("22.5K (၁ ကျပ်သား)", k22_5_buy, k22_5_sell),
         ("အခေါက်ရွှေ (၁ ဂရမ်)", gram_buy, gram_sell),
     ]
 
