@@ -1,0 +1,2 @@
+# ratemya
+currencyrate
