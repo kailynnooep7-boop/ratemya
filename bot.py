@@ -161,4 +161,368 @@ def fetch_forex_rates_live():
     try:
         res = requests.get("https://open.er-api.com/v6/latest/USD", timeout=4)
         res.raise_for_status()
-        rates = res.json().get("rates",
+        rates = res.json().get("rates", {})
+        if rates:
+            CACHE["forex"] = (rates, time.time())
+            return rates
+    except Exception as e:
+        logging.warning(f"Forex live fetch error: {e}")
+    return None
+
+
+def get_forex_rates():
+    live = fetch_forex_rates_live()
+    if live:
+        return live
+    if CACHE["forex"] is not None:
+        rates, ts = CACHE["forex"]
+        logging.warning(f"Using cached Forex rates (age={int(time.time() - ts)}s)")
+        return rates
+    return DEFAULT_FOREX.copy()
+
+
+def fetch_world_gold_usd_live():
+    override_raw = os.environ.get("GOLD_SPOT_OVERRIDE", "").strip()
+    if override_raw:
+        try:
+            val = float(override_raw)
+            if val > 500:
+                CACHE["gold_spot"] = (val, time.time())
+                return val
+        except ValueError:
+            pass
+
+    try:
+        res = requests.get("https://freegoldapi.com/data/latest.json", timeout=4)
+        res.raise_for_status()
+        rows = res.json()
+        if isinstance(rows, list) and rows:
+            val = float(rows[-1].get("price", 0))
+            if val > 500:
+                CACHE["gold_spot"] = (val, time.time())
+                return val
+    except Exception as e:
+        logging.warning(f"freegoldapi error: {e}")
+
+    return None
+
+
+def get_world_gold_usd():
+    live = fetch_world_gold_usd_live()
+    if live:
+        return live
+    if CACHE["gold_spot"] is not None:
+        spot, ts = CACHE["gold_spot"]
+        logging.warning(f"Using cached Gold spot (age={int(time.time() - ts)}s)")
+        return spot
+    return 5059.30
+
+
+def generate_rates_image():
+    usd_buy, usd_sell = get_bybit_usdt_mmk()
+    fx = get_forex_rates()
+
+    currencies = [
+        ("USD (ဒေါ်လာ)", 1.0),
+        ("THB (ထိုင်းဘတ်)", fx.get("THB", DEFAULT_FOREX["THB"])),
+        ("JPY (ဂျပန်ယန်း)", fx.get("JPY", DEFAULT_FOREX["JPY"])),
+        ("CNY (တရုတ်ယွမ်)", fx.get("CNY", DEFAULT_FOREX["CNY"])),
+        ("MYR (မလေးရှားရင်းဂစ်)", fx.get("MYR", DEFAULT_FOREX["MYR"])),
+        ("SGD (စင်ကာပူဒေါ်လာ)", fx.get("SGD", DEFAULT_FOREX["SGD"])),
+    ]
+
+    W, H = 900, 680
+    img = Image.new("RGB", (W, H), BG_COLOR)
+    draw = ImageDraw.Draw(img)
+
+    title_font = load_font(42)
+    sub_font = load_font(20)
+    box_label_font = load_font(22)
+    box_val_font = load_font(30)
+    header_font = load_font(24)
+    row_font = load_font(25)
+    footer_font = load_font(18)
+
+    now_str = datetime.now(MM_TZ).strftime("%d %b %Y • %I:%M %p")
+    draw.text((40, 30), "Exchange Rates", fill=GOLD_ACCENT, font=title_font)
+    draw.text((40, 82), f"MMK • Updated • {now_str}", fill=TEXT_GRAY, font=sub_font)
+
+    try:
+        if os.path.exists(LOGO_PATH):
+            logo = Image.open(LOGO_PATH).convert("RGBA").resize((90, 90))
+            img.paste(logo, (W - 130, 25), logo)
+    except Exception:
+        pass
+
+    draw.rounded_rectangle([40, 125, W - 40, 225], radius=14, fill=CARD_BG, outline=GOLD_ACCENT, width=2)
+    draw.text((60, 138), "Dollar to MMK (1 USD)", fill=GOLD_ACCENT, font=box_label_font)
+    draw.text((60, 175), f"Buy: {usd_buy:,.2f} MMK", fill=GREEN_BUY, font=box_val_font)
+    draw.text((460, 175), f"Sell: {usd_sell:,.2f} MMK", fill=RED_SELL, font=box_val_font)
+
+    draw.text((50, 255), "Currency", fill=GOLD_ACCENT, font=header_font)
+    draw.text((470, 255), "Buy", fill=GREEN_BUY, font=header_font)
+    draw.text((680, 255), "Sell", fill=RED_SELL, font=header_font)
+    draw.line([(40, 292), (W - 40, 292)], fill=(60, 65, 75), width=2)
+
+    y = 305
+    for idx, (label, rate_to_usd) in enumerate(currencies):
+        if idx % 2 == 1:
+            draw.rectangle([40, y - 5, W - 40, y + 43], fill=ROW_ALT)
+
+        b_val = usd_buy / rate_to_usd
+        s_val = usd_sell / rate_to_usd
+
+        draw.text((50, y), label, fill=TEXT_WHITE, font=row_font)
+        draw.text((470, y), f"{b_val:,.2f}", fill=GREEN_BUY, font=row_font)
+        draw.text((680, y), f"{s_val:,.2f}", fill=RED_SELL, font=row_font)
+        y += 52
+
+    draw.text((40, H - 45), "Market Reference Rates • Type /rates for latest update", fill=TEXT_GRAY, font=footer_font)
+
+    bio = io.BytesIO()
+    img.save(bio, format="PNG")
+    bio.seek(0)
+    bio.name = "rates.png"
+    return bio
+
+
+def generate_gold_image():
+    usd_buy, usd_sell = get_bybit_usdt_mmk()
+    xau_usd = get_world_gold_usd()
+    gold_scale = safe_float("GOLD_SCALE", 0.73)
+
+    TICAL_TO_OZ = 0.525
+    TICAL_GRAMS = 16.329
+
+    k16_buy = xau_usd * TICAL_TO_OZ * usd_buy * gold_scale
+    k16_sell = xau_usd * TICAL_TO_OZ * usd_sell * gold_scale
+
+    k15_buy = k16_buy * (15 / 16)
+    k15_sell = k16_sell * (15 / 16)
+
+    gram_buy = k16_buy / TICAL_GRAMS
+    gram_sell = k16_sell / TICAL_GRAMS
+
+    gold_rows = [
+        ("၁၆ ပဲရည် (အခေါက်ရွှေ - ၁ ကျပ်သား)", k16_buy, k16_sell),
+        ("၁၅ ပဲရည် (၁ ကျပ်သား)", k15_buy, k15_sell),
+        ("အခေါက်ရွှေ (၁ ဂရမ်)", gram_buy, gram_sell),
+    ]
+
+    W, H = 900, 540
+    img = Image.new("RGB", (W, H), BG_COLOR)
+    draw = ImageDraw.Draw(img)
+
+    title_font = load_font(40)
+    sub_font = load_font(20)
+    box_label_font = load_font(22)
+    box_val_font = load_font(28)
+    header_font = load_font(24)
+    row_font = load_font(23)
+    footer_font = load_font(18)
+
+    now_str = datetime.now(MM_TZ).strftime("%d %b %Y • %I:%M %p")
+    draw.text((40, 30), "Myanmar Gold Prices", fill=GOLD_ACCENT, font=title_font)
+    draw.text((40, 82), f"MMK • Updated • {now_str}", fill=TEXT_GRAY, font=sub_font)
+
+    try:
+        if os.path.exists(LOGO_PATH):
+            logo = Image.open(LOGO_PATH).convert("RGBA").resize((90, 90))
+            img.paste(logo, (W - 130, 25), logo)
+    except Exception:
+        pass
+
+    draw.rounded_rectangle([40, 125, W - 40, 220], radius=14, fill=CARD_BG, outline=GOLD_ACCENT, width=2)
+    draw.text((60, 138), f"World Gold Spot: ${xau_usd:,.2f} / oz", fill=GOLD_ACCENT, font=box_label_font)
+    draw.text((60, 173), f"16K Buy: {k16_buy:,.0f} MMK", fill=GREEN_BUY, font=box_val_font)
+    draw.text((460, 173), f"16K Sell: {k16_sell:,.0f} MMK", fill=RED_SELL, font=box_val_font)
+
+    draw.text((50, 250), "အမျိုးအစား (Weight/Purity)", fill=GOLD_ACCENT, font=header_font)
+    draw.text((470, 250), "Buy (ဝယ်ဈေး)", fill=GREEN_BUY, font=header_font)
+    draw.text((680, 250), "Sell (ရောင်းဈေး)", fill=RED_SELL, font=header_font)
+    draw.line([(40, 287), (W - 40, 287)], fill=(60, 65, 75), width=2)
+
+    y = 302
+    for idx, (label, b_val, s_val) in enumerate(gold_rows):
+        if idx % 2 == 1:
+            draw.rectangle([40, y - 5, W - 40, y + 43], fill=ROW_ALT)
+        draw.text((50, y), label, fill=TEXT_WHITE, font=row_font)
+        draw.text((470, y), f"{b_val:,.0f}", fill=GREEN_BUY, font=row_font)
+        draw.text((680, y), f"{s_val:,.0f}", fill=RED_SELL, font=row_font)
+        y += 55
+
+    draw.text((40, H - 45), "Estimated Market Gold Rates • Type /gold for latest update", fill=TEXT_GRAY, font=footer_font)
+
+    bio = io.BytesIO()
+    img.save(bio, format="PNG")
+    bio.seek(0)
+    bio.name = "gold.png"
+    return bio
+
+
+async def send_photo_with_retry(update: Update, img_bio: io.BytesIO, max_retries: int = 2):
+    for attempt in range(max_retries + 1):
+        try:
+            img_bio.seek(0)
+            await update.message.reply_photo(photo=img_bio)
+            return
+        except (TimedOut, NetworkError) as e:
+            logging.warning(f"reply_photo timeout/network (attempt {attempt + 1}): {e}")
+            if attempt < max_retries:
+                await asyncio.sleep(1.0)
+            else:
+                raise
+
+
+async def send_admin_log(context: ContextTypes.DEFAULT_TYPE, log_msg: str):
+    admin_id = get_admin_user_id()
+    if not admin_id:
+        return
+    try:
+        await context.bot.send_message(chat_id=admin_id, text=log_msg, parse_mode="HTML")
+    except Exception as e:
+        logging.error(f"Admin notify error: {e}")
+
+
+def schedule_admin_notify(update: Update, context: ContextTypes.DEFAULT_TYPE, command_name: str):
+    admin_id = get_admin_user_id()
+    user = update.effective_user
+    chat = update.effective_chat
+    if not user or not admin_id or user.id == admin_id:
+        return
+
+    now_str = datetime.now(MM_TZ).strftime("%Y-%m-%d %I:%M:%S %p")
+    username = f"@{user.username}" if user.username else "မရှိပါ"
+    chat_title = chat.title if chat.title else "Private Chat"
+
+    log_msg = (
+        f"👀 <b>ဈေးနှုန်းလာရောက်စစ်ဆေးမှု</b>\n"
+        f"• Command: <code>/{command_name}</code>\n"
+        f"• အမည်: {user.full_name}\n"
+        f"• Username: {username}\n"
+        f"• User ID: <code>{user.id}</code>\n"
+        f"• Group: {chat_title}\n"
+        f"• အချိန်: {now_str}"
+    )
+    asyncio.create_task(send_admin_log(context, log_msg))
+
+
+async def rates_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not update.message:
+        return
+    schedule_admin_notify(update, context, "rates")
+    async with IMG_LOCK:
+        try:
+            img_bio = await asyncio.to_thread(generate_rates_image)
+            await send_photo_with_retry(update, img_bio)
+        except Exception as e:
+            logging.error(f"/rates error: {e}", exc_info=True)
+            try:
+                await update.message.reply_text("လက်ရှိ ငွေလဲနှုန်း ရယူနေစဉ် ခေတ္တအဆင်မပြေဖြစ်နေပါသည်။ ခဏနေ ပြန်စမ်းကြည့်ပါ။")
+            except Exception:
+                pass
+
+
+async def gold_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not update.message:
+        return
+    schedule_admin_notify(update, context, "gold")
+    async with IMG_LOCK:
+        try:
+            img_bio = await asyncio.to_thread(generate_gold_image)
+            await send_photo_with_retry(update, img_bio)
+        except Exception as e:
+            logging.error(f"/gold error: {e}", exc_info=True)
+            try:
+                await update.message.reply_text("လက်ရှိ ရွှေဈေးနှုန်း ရယူနေစဉ် ခေတ္တအဆင်မပြေဖြစ်နေပါသည်။ ခဏနေ ပြန်စမ်းကြည့်ပါ။")
+            except Exception:
+                pass
+
+
+async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE):
+    if isinstance(context.error, Conflict):
+        logging.warning("Telegram Conflict detected (another instance/webhook active).")
+        return
+    logging.error(f"Unhandled telegram error: {context.error}")
+
+
+async def background_refresher():
+    for fn in (fetch_bybit_usdt_mmk_live, fetch_forex_rates_live, fetch_world_gold_usd_live):
+        try:
+            await asyncio.to_thread(fn)
+        except asyncio.CancelledError:
+            return
+        except Exception as e:
+            logging.warning(f"Cache warm-up warning: {e}")
+
+    try:
+        while True:
+            await asyncio.sleep(60)
+            for fn in (fetch_bybit_usdt_mmk_live, fetch_forex_rates_live, fetch_world_gold_usd_live):
+                try:
+                    await asyncio.to_thread(fn)
+                except asyncio.CancelledError:
+                    return
+                except Exception as e:
+                    logging.warning(f"Background refresh warning: {e}")
+    except asyncio.CancelledError:
+        return
+
+
+async def post_init(app: Application):
+    global BG_TASK
+    if not WEBHOOK_URL:
+        await app.bot.delete_webhook(drop_pending_updates=True)
+    BG_TASK = asyncio.create_task(background_refresher())
+
+
+async def post_shutdown(app: Application):
+    global BG_TASK
+    if BG_TASK and not BG_TASK.done():
+        BG_TASK.cancel()
+        try:
+            await BG_TASK
+        except asyncio.CancelledError:
+            pass
+
+
+def main():
+    try:
+        if not BOT_TOKEN:
+            raise ValueError("BOT_TOKEN environment variable is missing!")
+
+        app = (
+            Application.builder()
+            .token(BOT_TOKEN)
+            .post_init(post_init)
+            .post_shutdown(post_shutdown)
+            .build()
+        )
+        app.add_handler(CommandHandler("rates", rates_command))
+        app.add_handler(CommandHandler("gold", gold_command))
+        app.add_error_handler(error_handler)
+
+        if WEBHOOK_URL:
+            url_path = "webhook"
+            full_webhook_url = f"{WEBHOOK_URL}/{url_path}"
+            print(f"Bot running in WEBHOOK mode on port {PORT} -> {full_webhook_url}", flush=True)
+            app.run_webhook(
+                listen="0.0.0.0",
+                port=PORT,
+                url_path=url_path,
+                webhook_url=full_webhook_url,
+                secret_token=WEBHOOK_SECRET,
+                drop_pending_updates=True,
+                allowed_updates=Update.ALL_TYPES,
+            )
+        else:
+            print("Bot running in POLLING mode...", flush=True)
+            app.run_polling(drop_pending_updates=True, allowed_updates=Update.ALL_TYPES)
+    except Exception:
+        print("FATAL ERROR IN BOT:", flush=True)
+        traceback.print_exc()
+        raise
+
+
+if __name__ == "__main__":
+    main()
