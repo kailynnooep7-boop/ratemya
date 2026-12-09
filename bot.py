@@ -134,13 +134,15 @@ def get_forex_rates():
 
 
 def get_world_gold_usd():
-    """ကမ္ဘာ့ရွှေဈေး (1 Troy Ounce in USD) ကို source များစွာမှ အလှည့်ကျ ရယူခြင်း"""
+    """ကမ္ဘာ့ရွှေဈေး (1 Troy Ounce in USD) ကို ရယူခြင်း"""
+    # 1) goldprice.org JSON endpoint
     try:
         res = requests.get(
             "https://data-asg.goldprice.org/dbXRates/USD",
             headers={
                 "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-                "Accept": "application/json",
+                "Accept": "application/json, text/plain, */*",
+                "Referer": "https://goldprice.org/",
             },
             timeout=8,
         )
@@ -154,17 +156,17 @@ def get_world_gold_usd():
     except Exception as e:
         logging.warning(f"goldprice.org failed: {e}")
 
+    # 2) freegoldapi.com latest.json fallback
     try:
-        res = requests.get("https://open.er-api.com/v6/latest/USD", timeout=8)
+        res = requests.get("https://freegoldapi.com/data/latest.json", timeout=8)
         res.raise_for_status()
-        rates = res.json().get("rates", {})
-        xau_per_usd = float(rates.get("XAU", 0))
-        if xau_per_usd > 0:
-            val = 1.0 / xau_per_usd
+        rows = res.json()
+        if isinstance(rows, list) and rows:
+            val = float(rows[-1].get("price", 0))
             if val > 500:
                 return val
     except Exception as e:
-        logging.warning(f"open.er-api XAU fallback failed: {e}")
+        logging.warning(f"freegoldapi fallback failed: {e}")
 
     raise RuntimeError("ကမ္ဘာ့ရွှေဈေး ရယူ၍ မရပါ။")
 
