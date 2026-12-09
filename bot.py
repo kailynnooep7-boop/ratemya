@@ -7,7 +7,7 @@ from telegram import Update
 from telegram.ext import Application, CommandHandler, ContextTypes
 
 # ================= ပြင်ဆင်ရန် အချက်အလက်များ =================
-BOT_TOKEN = "YOUR_BOT_TOKEN_HERE"
+BOT_TOKEN = "9029378042:AAHaUuGsbmQfSO0Upol7woI0i_IVuDlDsE8"
 ADMIN_USER_ID = 123456789  # @userinfobot မှရသော သင်၏ ID ထည့်ပါ
 FONT_PATH = "font.ttf"     # Pyidaungsu သို့မဟုတ် NotoSansMyanmar ဖောင့်ဖိုင်အမည်
 LOGO_PATH = "logo.png"     # ညာဘက်အပေါ်ထောင့်တွင် ထည့်မည့် Logo ပုံ
