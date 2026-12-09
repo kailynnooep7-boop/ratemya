@@ -407,16 +407,16 @@ def generate_gold_image():
     return bio
 
 
-async def send_photo_with_retry(update: Update, img_bio: io.BytesIO, max_retries: int = 2):
+async def send_photo_with_retry(update: Update, img_bio: io.BytesIO, max_retries: int = 3):
     for attempt in range(max_retries + 1):
         try:
             img_bio.seek(0)
-            await update.message.reply_photo(photo=img_bio, read_timeout=15, write_timeout=15)
+            await update.message.reply_photo(photo=img_bio, read_timeout=25, write_timeout=25)
             return
         except (TimedOut, NetworkError) as e:
             logging.warning(f"reply_photo timeout/network (attempt {attempt + 1}): {e}")
             if attempt < max_retries:
-                await asyncio.sleep(1.0)
+                await asyncio.sleep(1.5)
             else:
                 raise
 
@@ -458,34 +458,32 @@ async def rates_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.message:
         return
     schedule_admin_notify(update, context, "rates")
-    try:
-        async with asyncio.timeout(12):
-            async with IMG_LOCK:
-                img_bio = await asyncio.to_thread(generate_rates_image)
-                await send_photo_with_retry(update, img_bio)
-    except Exception as e:
-        logging.error(f"/rates error: {e}", exc_info=True)
+    async with IMG_LOCK:
         try:
-            await update.message.reply_text("ငွေလဲနှုန်းပုံ ထုတ်နေစဉ် ခဏကြာသွားပါသည်။ တစ်ချက်ပြန်နှိပ်ကြည့်ပါ။")
-        except Exception:
-            pass
+            img_bio = await asyncio.to_thread(generate_rates_image)
+            await send_photo_with_retry(update, img_bio)
+        except Exception as e:
+            logging.error(f"/rates error: {e}", exc_info=True)
+            try:
+                await update.message.reply_text("ငွေလဲနှုန်းပုံ ထုတ်နေစဉ် ခဏကြာသွားပါသည်။ တစ်ချက်ပြန်နှိပ်ကြည့်ပါ။")
+            except Exception:
+                pass
 
 
 async def gold_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.message:
         return
     schedule_admin_notify(update, context, "gold")
-    try:
-        async with asyncio.timeout(12):
-            async with IMG_LOCK:
-                img_bio = await asyncio.to_thread(generate_gold_image)
-                await send_photo_with_retry(update, img_bio)
-    except Exception as e:
-        logging.error(f"/gold error: {e}", exc_info=True)
+    async with IMG_LOCK:
         try:
-            await update.message.reply_text("ရွှေဈေးနှုန်းပုံ ထုတ်နေစဉ် ခဏကြာသွားပါသည်။ တစ်ချက်ပြန်နှိပ်ကြည့်ပါ။")
-        except Exception:
-            pass
+            img_bio = await asyncio.to_thread(generate_gold_image)
+            await send_photo_with_retry(update, img_bio)
+        except Exception as e:
+            logging.error(f"/gold error: {e}", exc_info=True)
+            try:
+                await update.message.reply_text("ရွှေဈေးနှုန်းပုံ ထုတ်နေစဉ် ခဏကြာသွားပါသည်။ တစ်ချက်ပြန်နှိပ်ကြည့်ပါ။")
+            except Exception:
+                pass
 
 
 async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE):
@@ -547,6 +545,7 @@ def run_bot_once():
     app.add_error_handler(error_handler)
     print("Bot is running...", flush=True)
     app.run_polling(
+        timeout=30,
         poll_interval=1.0,
         bootstrap_retries=-1,
         drop_pending_updates=True,
