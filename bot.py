@@ -47,9 +47,9 @@ DEFAULT_FOREX = {
 }
 
 CACHE = {
-    "usd_mmk": None,      # (buy_val, sell_val, timestamp)
-    "forex": None,        # (rates_dict, timestamp)
-    "gold_spot": None,    # (xau_usd, timestamp)
+    "usd_mmk": None,
+    "forex": None,
+    "gold_spot": None,
 }
 IMG_LOCK = asyncio.Lock()
 BG_TASK = None
@@ -511,3 +511,30 @@ async def post_shutdown(app: Application):
         BG_TASK.cancel()
         try:
             await BG_TASK
+        except asyncio.CancelledError:
+            pass
+
+
+def main():
+    try:
+        start_health_server()
+        app = (
+            Application.builder()
+            .token(BOT_TOKEN)
+            .post_init(post_init)
+            .post_shutdown(post_shutdown)
+            .build()
+        )
+        app.add_handler(CommandHandler("rates", rates_command))
+        app.add_handler(CommandHandler("gold", gold_command))
+        app.add_error_handler(error_handler)
+        print("Bot is running...", flush=True)
+        app.run_polling(drop_pending_updates=True, allowed_updates=Update.ALL_TYPES)
+    except Exception:
+        print("FATAL ERROR IN BOT:", flush=True)
+        traceback.print_exc()
+        raise
+
+
+if __name__ == "__main__":
+    main()
