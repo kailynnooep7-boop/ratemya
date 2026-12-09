@@ -47,12 +47,13 @@ DEFAULT_FOREX = {
 }
 
 CACHE = {
-    "usd_mmk": None,      # (buy_val, sell_val, timestamp)
-    "forex": None,        # (rates_dict, timestamp)
-    "gold_spot": None,    # (xau_usd, timestamp)
+    "usd_mmk": None,
+    "forex": None,
+    "gold_spot": None,
 }
 IMG_LOCK = asyncio.Lock()
 BG_TASK = None
+HEALTH_STARTED = False
 
 
 def safe_float(env_name: str, default_val: float) -> float:
@@ -98,8 +99,15 @@ class HealthHandler(BaseHTTPRequestHandler):
 
 
 def start_health_server():
-    server = ThreadingHTTPServer(("0.0.0.0", PORT), HealthHandler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    global HEALTH_STARTED
+    if HEALTH_STARTED:
+        return
+    try:
+        server = ThreadingHTTPServer(("0.0.0.0", PORT), HealthHandler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        HEALTH_STARTED = True
+    except OSError as e:
+        logging.warning(f"Health server bind notice: {e}")
 
 
 def fetch_bybit_usdt_mmk_live():
@@ -526,30 +534,35 @@ async def post_shutdown(app: Application):
             pass
 
 
+def run_bot_once():
+    app = (
+        Application.builder()
+        .token(BOT_TOKEN)
+        .post_init(post_init)
+        .post_shutdown(post_shutdown)
+        .build()
+    )
+    app.add_handler(CommandHandler("rates", rates_command))
+    app.add_handler(CommandHandler("gold", gold_command))
+    app.add_error_handler(error_handler)
+    print("Bot is running...", flush=True)
+    app.run_polling(
+        poll_interval=1.0,
+        bootstrap_retries=-1,
+        drop_pending_updates=True,
+        allowed_updates=Update.ALL_TYPES,
+    )
+
+
 def main():
-    try:
-        start_health_server()
-        app = (
-            Application.builder()
-            .token(BOT_TOKEN)
-            .post_init(post_init)
-            .post_shutdown(post_shutdown)
-            .build()
-        )
-        app.add_handler(CommandHandler("rates", rates_command))
-        app.add_handler(CommandHandler("gold", gold_command))
-        app.add_error_handler(error_handler)
-        print("Bot is running...", flush=True)
-        app.run_polling(
-            poll_interval=1.0,
-            bootstrap_retries=-1,
-            drop_pending_updates=True,
-            allowed_updates=Update.ALL_TYPES,
-        )
-    except Exception:
-        print("FATAL ERROR IN BOT:", flush=True)
-        traceback.print_exc()
-        raise
+    start_health_server()
+    while True:
+        try:
+            run_bot_once()
+        except Exception:
+            print("BOT LOOP RESTARTING AFTER ERROR:", flush=True)
+            traceback.print_exc()
+            time.sleep(3)
 
 
 if __name__ == "__main__":
