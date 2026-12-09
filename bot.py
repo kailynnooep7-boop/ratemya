@@ -4,6 +4,8 @@ import time
 import asyncio
 import logging
 import traceback
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from datetime import datetime, timezone, timedelta
 import requests
 from PIL import Image, ImageDraw, ImageFont
@@ -15,8 +17,6 @@ from telegram.ext import Application, CommandHandler, ContextTypes
 DEFAULT_BOT_TOKEN = "9029378042:AAHaUuGsbmQfSO0Upol7woI0i_IVuDlDsE8"
 BOT_TOKEN = (os.environ.get("BOT_TOKEN") or DEFAULT_BOT_TOKEN).strip()
 ADMIN_USER_ID_RAW = os.environ.get("ADMIN_USER_ID", "0").strip()
-WEBHOOK_URL = os.environ.get("WEBHOOK_URL", "").strip().rstrip("/")
-WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET", "ngwemya_secret_token").strip()
 PORT = int(os.environ.get("PORT", "10000").strip() or "10000")
 FONT_PATH = "font.ttf"
 LOGO_PATH = "logo.png"
@@ -47,9 +47,9 @@ DEFAULT_FOREX = {
 }
 
 CACHE = {
-    "usd_mmk": None,
-    "forex": None,
-    "gold_spot": None,
+    "usd_mmk": None,      # (buy_val, sell_val, timestamp)
+    "forex": None,        # (rates_dict, timestamp)
+    "gold_spot": None,    # (xau_usd, timestamp)
 }
 IMG_LOCK = asyncio.Lock()
 BG_TASK = None
@@ -81,6 +81,26 @@ def load_font(size: int):
     return ImageFont.load_default()
 
 
+class HealthHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-type", "text/plain")
+        self.end_headers()
+        self.wfile.write(b"OK")
+
+    def do_HEAD(self):
+        self.send_response(200)
+        self.end_headers()
+
+    def log_message(self, format, *args):
+        return
+
+
+def start_health_server():
+    server = HTTPServer(("0.0.0.0", PORT), HealthHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+
 def fetch_bybit_usdt_mmk_live():
     url = "https://api2.bybit.com/fiat/otc/item/online"
     headers = {
@@ -105,7 +125,7 @@ def fetch_bybit_usdt_mmk_live():
             "canTrade": False,
         }
         try:
-            res = requests.post(url, json=payload, headers=headers, timeout=4)
+            res = requests.post(url, json=payload, headers=headers, timeout=3)
             res.raise_for_status()
             data = res.json()
             items = data.get("result", {}).get("items", [])
@@ -145,21 +165,28 @@ def fetch_bybit_usdt_mmk_live():
     return None
 
 
-def get_bybit_usdt_mmk():
+def get_usd_mmk_fast():
+    # Use fresh cache if under 120s, otherwise try quick live fetch with cache fallback
+    if CACHE["usd_mmk"] is not None:
+        buy_val, sell_val, ts = CACHE["usd_mmk"]
+        if (time.time() - ts) < 120:
+            return buy_val, sell_val
+
     live = fetch_bybit_usdt_mmk_live()
     if live:
         return live
+
     if CACHE["usd_mmk"] is not None:
-        buy_val, sell_val, ts = CACHE["usd_mmk"]
-        logging.warning(f"Using cached USD/MMK (age={int(time.time() - ts)}s)")
+        buy_val, sell_val, _ = CACHE["usd_mmk"]
         return buy_val, sell_val
+
     fx_scale = safe_float("FX_SCALE", 0.99)
     return round(5227.0 * fx_scale, 2), round(5306.0 * fx_scale, 2)
 
 
 def fetch_forex_rates_live():
     try:
-        res = requests.get("https://open.er-api.com/v6/latest/USD", timeout=4)
+        res = requests.get("https://open.er-api.com/v6/latest/USD", timeout=3)
         res.raise_for_status()
         rates = res.json().get("rates", {})
         if rates:
@@ -170,14 +197,20 @@ def fetch_forex_rates_live():
     return None
 
 
-def get_forex_rates():
+def get_forex_fast():
+    if CACHE["forex"] is not None:
+        rates, ts = CACHE["forex"]
+        if (time.time() - ts) < 300:
+            return rates
+
     live = fetch_forex_rates_live()
     if live:
         return live
+
     if CACHE["forex"] is not None:
-        rates, ts = CACHE["forex"]
-        logging.warning(f"Using cached Forex rates (age={int(time.time() - ts)}s)")
+        rates, _ = CACHE["forex"]
         return rates
+
     return DEFAULT_FOREX.copy()
 
 
@@ -193,7 +226,7 @@ def fetch_world_gold_usd_live():
             pass
 
     try:
-        res = requests.get("https://freegoldapi.com/data/latest.json", timeout=4)
+        res = requests.get("https://freegoldapi.com/data/latest.json", timeout=3)
         res.raise_for_status()
         rows = res.json()
         if isinstance(rows, list) and rows:
@@ -207,20 +240,26 @@ def fetch_world_gold_usd_live():
     return None
 
 
-def get_world_gold_usd():
+def get_gold_spot_fast():
+    if CACHE["gold_spot"] is not None:
+        spot, ts = CACHE["gold_spot"]
+        if (time.time() - ts) < 180:
+            return spot
+
     live = fetch_world_gold_usd_live()
     if live:
         return live
+
     if CACHE["gold_spot"] is not None:
-        spot, ts = CACHE["gold_spot"]
-        logging.warning(f"Using cached Gold spot (age={int(time.time() - ts)}s)")
+        spot, _ = CACHE["gold_spot"]
         return spot
+
     return 5059.30
 
 
 def generate_rates_image():
-    usd_buy, usd_sell = get_bybit_usdt_mmk()
-    fx = get_forex_rates()
+    usd_buy, usd_sell = get_usd_mmk_fast()
+    fx = get_forex_fast()
 
     currencies = [
         ("USD (ဒေါ်လာ)", 1.0),
@@ -287,8 +326,8 @@ def generate_rates_image():
 
 
 def generate_gold_image():
-    usd_buy, usd_sell = get_bybit_usdt_mmk()
-    xau_usd = get_world_gold_usd()
+    usd_buy, usd_sell = get_usd_mmk_fast()
+    xau_usd = get_gold_spot_fast()
     gold_scale = safe_float("GOLD_SCALE", 0.73)
 
     TICAL_TO_OZ = 0.525
@@ -417,10 +456,6 @@ async def rates_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await send_photo_with_retry(update, img_bio)
         except Exception as e:
             logging.error(f"/rates error: {e}", exc_info=True)
-            try:
-                await update.message.reply_text("လက်ရှိ ငွေလဲနှုန်း ရယူနေစဉ် ခေတ္တအဆင်မပြေဖြစ်နေပါသည်။ ခဏနေ ပြန်စမ်းကြည့်ပါ။")
-            except Exception:
-                pass
 
 
 async def gold_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -433,17 +468,13 @@ async def gold_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await send_photo_with_retry(update, img_bio)
         except Exception as e:
             logging.error(f"/gold error: {e}", exc_info=True)
-            try:
-                await update.message.reply_text("လက်ရှိ ရွှေဈေးနှုန်း ရယူနေစဉ် ခေတ္တအဆင်မပြေဖြစ်နေပါသည်။ ခဏနေ ပြန်စမ်းကြည့်ပါ။")
-            except Exception:
-                pass
 
 
 async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE):
     if isinstance(context.error, Conflict):
-        logging.warning("Telegram Conflict detected (another instance/webhook active).")
+        logging.warning("Telegram Conflict ignored safely.")
         return
-    logging.error(f"Unhandled telegram error: {context.error}")
+    logging.error(f"Telegram error: {context.error}")
 
 
 async def background_refresher():
@@ -452,8 +483,8 @@ async def background_refresher():
             await asyncio.to_thread(fn)
         except asyncio.CancelledError:
             return
-        except Exception as e:
-            logging.warning(f"Cache warm-up warning: {e}")
+        except Exception:
+            pass
 
     try:
         while True:
@@ -463,16 +494,15 @@ async def background_refresher():
                     await asyncio.to_thread(fn)
                 except asyncio.CancelledError:
                     return
-                except Exception as e:
-                    logging.warning(f"Background refresh warning: {e}")
+                except Exception:
+                    pass
     except asyncio.CancelledError:
         return
 
 
 async def post_init(app: Application):
     global BG_TASK
-    if not WEBHOOK_URL:
-        await app.bot.delete_webhook(drop_pending_updates=True)
+    await app.bot.delete_webhook(drop_pending_updates=True)
     BG_TASK = asyncio.create_task(background_refresher())
 
 
@@ -488,9 +518,7 @@ async def post_shutdown(app: Application):
 
 def main():
     try:
-        if not BOT_TOKEN:
-            raise ValueError("BOT_TOKEN environment variable is missing!")
-
+        start_health_server()
         app = (
             Application.builder()
             .token(BOT_TOKEN)
@@ -501,23 +529,8 @@ def main():
         app.add_handler(CommandHandler("rates", rates_command))
         app.add_handler(CommandHandler("gold", gold_command))
         app.add_error_handler(error_handler)
-
-        if WEBHOOK_URL:
-            url_path = "webhook"
-            full_webhook_url = f"{WEBHOOK_URL}/{url_path}"
-            print(f"Bot running in WEBHOOK mode on port {PORT} -> {full_webhook_url}", flush=True)
-            app.run_webhook(
-                listen="0.0.0.0",
-                port=PORT,
-                url_path=url_path,
-                webhook_url=full_webhook_url,
-                secret_token=WEBHOOK_SECRET,
-                drop_pending_updates=True,
-                allowed_updates=Update.ALL_TYPES,
-            )
-        else:
-            print("Bot running in POLLING mode...", flush=True)
-            app.run_polling(drop_pending_updates=True, allowed_updates=Update.ALL_TYPES)
+        print("Bot is running...", flush=True)
+        app.run_polling(drop_pending_updates=True, allowed_updates=Update.ALL_TYPES)
     except Exception:
         print("FATAL ERROR IN BOT:", flush=True)
         traceback.print_exc()
