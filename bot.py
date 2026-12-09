@@ -18,7 +18,10 @@ FONT_PATH = "font.ttf"
 LOGO_PATH = "logo.png"
 # =========================================================
 
-logging.basicConfig(level=logging.INFO)
+logging.basicConfig(
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+    level=logging.INFO,
+)
 MM_TZ = timezone(timedelta(hours=6, minutes=30))
 
 BG_COLOR = (15, 17, 21)
@@ -27,8 +30,8 @@ ROW_ALT = (30, 34, 42)
 GOLD_ACCENT = (234, 179, 8)
 TEXT_WHITE = (245, 245, 245)
 TEXT_GRAY = (160, 165, 175)
-GREEN_BUY = (34, 197, 94)    # Buy ဘက်ခြမ်း အစိမ်းရောင်
-RED_SELL = (239, 68, 68)     # Sell ဘက်ခြမ်း အနီရောင်
+GREEN_BUY = (34, 197, 94)
+RED_SELL = (239, 68, 68)
 
 
 def get_admin_user_id() -> int:
@@ -45,6 +48,10 @@ class HealthHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b"OK")
 
+    def do_HEAD(self):
+        self.send_response(200)
+        self.end_headers()
+
     def log_message(self, format, *args):
         return
 
@@ -56,14 +63,13 @@ def start_health_server():
 
 
 def get_bybit_usdt_mmk():
-    """Bybit P2P မှ Buy နှင့် Sell နှစ်ခုလုံးကို Real-time ရယူပြီး ကွာဟချက် ညှိပေးခြင်း"""
     url = "https://api2.bybit.com/fiat/otc/item/online"
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
         "Accept": "application/json",
         "Content-Type": "application/json",
         "Origin": "https://www.bybit.com",
-        "Referer": "https://www.bybit.com/fiat/trade/otc/"
+        "Referer": "https://www.bybit.com/fiat/trade/otc/",
     }
 
     def fetch_side(side_code):
@@ -77,14 +83,17 @@ def get_bybit_usdt_mmk():
             "page": "1",
             "amount": "",
             "authMaker": False,
-            "canTrade": False
+            "canTrade": False,
         }
         for attempt in range(2):
             try:
-                res = requests.post(url, json=payload, headers=headers, timeout=10)
+                res = requests.post(url, json=payload, headers=headers, timeout=8)
+                res.raise_for_status()
                 data = res.json()
                 items = data.get("result", {}).get("items", [])
-                prices = sorted([float(item["price"]) for item in items if float(item.get("price", 0)) > 1000])
+                prices = sorted(
+                    [float(item["price"]) for item in items if float(item.get("price", 0)) > 1000]
+                )
                 if prices:
                     mid_prices = prices[1:-1] if len(prices) >= 4 else prices
                     return sum(mid_prices) / len(mid_prices)
@@ -100,7 +109,11 @@ def get_bybit_usdt_mmk():
         buy_val = min(buy_raw, sell_raw)
         sell_val = max(buy_raw, sell_raw)
 
-        min_spread_pct = float(os.environ.get("SPREAD_PERCENT", "1.5"))
+        try:
+            min_spread_pct = float(os.environ.get("SPREAD_PERCENT", "1.5"))
+        except ValueError:
+            min_spread_pct = 1.5
+
         current_spread = sell_val - buy_val
         desired_spread = ((buy_val + sell_val) / 2) * (min_spread_pct / 100.0)
 
@@ -115,17 +128,15 @@ def get_bybit_usdt_mmk():
 
 
 def get_forex_rates():
-    """USD နှင့် အခြားငွေကြေးများ လက်ရှိလဲလှယ်နှုန်း ရယူခြင်း"""
-    res = requests.get("https://open.er-api.com/v6/latest/USD", timeout=10).json()
+    res = requests.get("https://open.er-api.com/v6/latest/USD", timeout=8).json()
     return res.get("rates", {})
 
 
 def get_world_gold_usd():
-    """ကမ္ဘာ့ရွှေဈေး (1 Troy Ounce in USD) ရယူခြင်း"""
     res = requests.get(
         "https://data-asg.goldprice.org/dbXRates/USD",
         headers={"User-Agent": "Mozilla/5.0"},
-        timeout=10
+        timeout=8,
     ).json()
     return float(res["items"][0]["xauPrice"])
 
@@ -193,6 +204,7 @@ def generate_rates_image():
     bio = io.BytesIO()
     img.save(bio, format="PNG")
     bio.seek(0)
+    bio.name = "rates.png"
     return bio
 
 
@@ -262,6 +274,7 @@ def generate_gold_image():
     bio = io.BytesIO()
     img.save(bio, format="PNG")
     bio.seek(0)
+    bio.name = "gold.png"
     return bio
 
 
@@ -292,6 +305,8 @@ async def notify_admin(update: Update, context: ContextTypes.DEFAULT_TYPE, comma
 
 
 async def rates_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not update.message:
+        return
     await notify_admin(update, context, "rates")
     try:
         img_bio = generate_rates_image()
@@ -302,6 +317,8 @@ async def rates_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def gold_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not update.message:
+        return
     await notify_admin(update, context, "gold")
     try:
         img_bio = generate_gold_image()
@@ -320,7 +337,7 @@ def main():
         app.add_handler(CommandHandler("gold", gold_command))
         start_health_server()
         print("Bot is running...", flush=True)
-        app.run_polling(drop_pending_updates=True)
+        app.run_polling()
     except Exception:
         print("FATAL ERROR IN BOT:", flush=True)
         traceback.print_exc()
