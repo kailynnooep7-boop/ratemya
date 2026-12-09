@@ -11,15 +11,16 @@ from telegram import Update
 from telegram.error import TimedOut, NetworkError
 from telegram.ext import Application, CommandHandler, ContextTypes
 
-# ================= Environment Variables =================
-BOT_TOKEN = os.environ.get("BOT_TOKEN", "").strip()
+# ================= Environment Variables & Token =================
+DEFAULT_BOT_TOKEN = "9029378042:AAHaUuGsbmQfSO0Upol7woI0i_IVuDlDsE8"
+BOT_TOKEN = (os.environ.get("BOT_TOKEN") or DEFAULT_BOT_TOKEN).strip()
 ADMIN_USER_ID_RAW = os.environ.get("ADMIN_USER_ID", "0").strip()
 WEBHOOK_URL = os.environ.get("WEBHOOK_URL", "").strip().rstrip("/")
 WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET", "ngwemya_secret_token").strip()
 PORT = int(os.environ.get("PORT", "10000").strip() or "10000")
 FONT_PATH = "font.ttf"
 LOGO_PATH = "logo.png"
-# =========================================================
+# =================================================================
 
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
