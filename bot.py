@@ -3,9 +3,7 @@ import os
 import time
 import asyncio
 import logging
-import threading
 import traceback
-from http.server import BaseHTTPRequestHandler, HTTPServer
 from datetime import datetime, timezone, timedelta
 import requests
 from PIL import Image, ImageDraw, ImageFont
@@ -16,6 +14,9 @@ from telegram.ext import Application, CommandHandler, ContextTypes
 # ================= Environment Variables =================
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "").strip()
 ADMIN_USER_ID_RAW = os.environ.get("ADMIN_USER_ID", "0").strip()
+WEBHOOK_URL = os.environ.get("WEBHOOK_URL", "").strip().rstrip("/")
+WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET", "ngwemya_secret_token").strip()
+PORT = int(os.environ.get("PORT", "10000").strip() or "10000")
 FONT_PATH = "font.ttf"
 LOGO_PATH = "logo.png"
 # =========================================================
@@ -44,9 +45,9 @@ DEFAULT_FOREX = {
 }
 
 CACHE = {
-    "usd_mmk": None,      # (buy_val, sell_val, timestamp)
-    "forex": None,        # (rates_dict, timestamp)
-    "gold_spot": None,    # (xau_usd, timestamp)
+    "usd_mmk": None,
+    "forex": None,
+    "gold_spot": None,
 }
 IMG_LOCK = asyncio.Lock()
 
@@ -75,31 +76,6 @@ def load_font(size: int):
     except Exception as e:
         logging.warning(f"Font load fallback ({FONT_PATH}): {e}")
     return ImageFont.load_default()
-
-
-class HealthHandler(BaseHTTPRequestHandler):
-    def do_GET(self):
-        self.send_response(200)
-        self.send_header("Content-type", "text/plain")
-        self.end_headers()
-        self.wfile.write(b"OK")
-
-    def do_HEAD(self):
-        self.send_response(200)
-        self.end_headers()
-
-    def log_message(self, format, *args):
-        return
-
-
-def start_health_server():
-    port_raw = os.environ.get("PORT", "10000").strip()
-    try:
-        port = int(port_raw)
-    except ValueError:
-        port = 10000
-    server = HTTPServer(("0.0.0.0", port), HealthHandler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
 
 
 def fetch_bybit_usdt_mmk_live():
@@ -170,17 +146,12 @@ def get_bybit_usdt_mmk():
     live = fetch_bybit_usdt_mmk_live()
     if live:
         return live
-
     if CACHE["usd_mmk"] is not None:
         buy_val, sell_val, ts = CACHE["usd_mmk"]
-        logging.warning(f"Bybit live unavailable; using cached USD/MMK (age={int(time.time() - ts)}s)")
+        logging.warning(f"Using cached USD/MMK (age={int(time.time() - ts)}s)")
         return buy_val, sell_val
-
     fx_scale = safe_float("FX_SCALE", 0.99)
-    fallback_buy = round(5227.0 * fx_scale, 2)
-    fallback_sell = round(5306.0 * fx_scale, 2)
-    logging.warning("Bybit live and cache unavailable; using emergency baseline USD/MMK")
-    return fallback_buy, fallback_sell
+    return round(5227.0 * fx_scale, 2), round(5306.0 * fx_scale, 2)
 
 
 def fetch_forex_rates_live():
@@ -200,12 +171,10 @@ def get_forex_rates():
     live = fetch_forex_rates_live()
     if live:
         return live
-
     if CACHE["forex"] is not None:
         rates, ts = CACHE["forex"]
-        logging.warning(f"Forex live unavailable; using cached rates (age={int(time.time() - ts)}s)")
+        logging.warning(f"Using cached Forex rates (age={int(time.time() - ts)}s)")
         return rates
-
     return DEFAULT_FOREX.copy()
 
 
@@ -260,12 +229,10 @@ def get_world_gold_usd():
     live = fetch_world_gold_usd_live()
     if live:
         return live
-
     if CACHE["gold_spot"] is not None:
         spot, ts = CACHE["gold_spot"]
-        logging.warning(f"Gold spot live unavailable; using cached spot (age={int(time.time() - ts)}s)")
+        logging.warning(f"Using cached Gold spot (age={int(time.time() - ts)}s)")
         return spot
-
     return 3765.0
 
 
@@ -340,7 +307,6 @@ def generate_rates_image():
 def generate_gold_image():
     usd_buy, usd_sell = get_bybit_usdt_mmk()
     xau_usd = get_world_gold_usd()
-
     gold_scale = safe_float("GOLD_SCALE", 0.73)
 
     TICAL_TO_OZ = 0.525
@@ -462,7 +428,6 @@ def schedule_admin_notify(update: Update, context: ContextTypes.DEFAULT_TYPE, co
 async def rates_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.message:
         return
-    logging.info(f"Received /rates from chat={update.effective_chat.id if update.effective_chat else 'unknown'}")
     schedule_admin_notify(update, context, "rates")
     async with IMG_LOCK:
         try:
@@ -479,7 +444,6 @@ async def rates_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def gold_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.message:
         return
-    logging.info(f"Received /gold from chat={update.effective_chat.id if update.effective_chat else 'unknown'}")
     schedule_admin_notify(update, context, "gold")
     async with IMG_LOCK:
         try:
@@ -494,22 +458,19 @@ async def gold_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def background_refresher(app: Application):
-    try:
-        await asyncio.to_thread(fetch_bybit_usdt_mmk_live)
-        await asyncio.to_thread(fetch_forex_rates_live)
-        await asyncio.to_thread(fetch_world_gold_usd_live)
-    except Exception as e:
-        logging.warning(f"Initial cache warm-up warning: {e}")
+    for fn in (fetch_bybit_usdt_mmk_live, fetch_forex_rates_live, fetch_world_gold_usd_live):
+        try:
+            await asyncio.to_thread(fn)
+        except Exception as e:
+            logging.warning(f"Cache warm-up warning: {e}")
 
     while True:
         await asyncio.sleep(60)
-        try:
-            await asyncio.to_thread(fetch_bybit_usdt_mmk_live)
-            await asyncio.to_thread(fetch_forex_rates_live)
-            await asyncio.to_thread(fetch_world_gold_usd_live)
-            logging.info("Background cache refresh completed.")
-        except Exception as e:
-            logging.warning(f"Background refresh warning: {e}")
+        for fn in (fetch_bybit_usdt_mmk_live, fetch_forex_rates_live, fetch_world_gold_usd_live):
+            try:
+                await asyncio.to_thread(fn)
+            except Exception as e:
+                logging.warning(f"Background refresh warning: {e}")
 
 
 async def post_init(app: Application):
@@ -520,7 +481,7 @@ def main():
     try:
         if not BOT_TOKEN:
             raise ValueError("BOT_TOKEN environment variable is missing!")
-        start_health_server()
+
         app = (
             Application.builder()
             .token(BOT_TOKEN)
@@ -529,8 +490,22 @@ def main():
         )
         app.add_handler(CommandHandler("rates", rates_command))
         app.add_handler(CommandHandler("gold", gold_command))
-        print("Bot is running...", flush=True)
-        app.run_polling(drop_pending_updates=False, allowed_updates=Update.ALL_TYPES)
+
+        if WEBHOOK_URL:
+            url_path = "webhook"
+            full_webhook_url = f"{WEBHOOK_URL}/{url_path}"
+            print(f"Bot running in WEBHOOK mode on port {PORT} -> {full_webhook_url}", flush=True)
+            app.run_webhook(
+                listen="0.0.0.0",
+                port=PORT,
+                url_path=url_path,
+                webhook_url=full_webhook_url,
+                secret_token=WEBHOOK_SECRET,
+                allowed_updates=Update.ALL_TYPES,
+            )
+        else:
+            print("Bot running in POLLING mode...", flush=True)
+            app.run_polling(drop_pending_updates=False, allowed_updates=Update.ALL_TYPES)
     except Exception:
         print("FATAL ERROR IN BOT:", flush=True)
         traceback.print_exc()
