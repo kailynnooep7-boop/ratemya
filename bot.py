@@ -128,17 +128,45 @@ def get_bybit_usdt_mmk():
 
 
 def get_forex_rates():
-    res = requests.get("https://open.er-api.com/v6/latest/USD", timeout=8).json()
-    return res.get("rates", {})
+    res = requests.get("https://open.er-api.com/v6/latest/USD", timeout=8)
+    res.raise_for_status()
+    return res.json().get("rates", {})
 
 
 def get_world_gold_usd():
-    res = requests.get(
-        "https://data-asg.goldprice.org/dbXRates/USD",
-        headers={"User-Agent": "Mozilla/5.0"},
-        timeout=8,
-    ).json()
-    return float(res["items"][0]["xauPrice"])
+    """ကမ္ဘာ့ရွှေဈေး (1 Troy Ounce in USD) ကို source များစွာမှ အလှည့်ကျ ရယူခြင်း"""
+    try:
+        res = requests.get(
+            "https://data-asg.goldprice.org/dbXRates/USD",
+            headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+                "Accept": "application/json",
+            },
+            timeout=8,
+        )
+        res.raise_for_status()
+        data = res.json()
+        items = data.get("items", [])
+        if items and "xauPrice" in items[0]:
+            val = float(items[0]["xauPrice"])
+            if val > 500:
+                return val
+    except Exception as e:
+        logging.warning(f"goldprice.org failed: {e}")
+
+    try:
+        res = requests.get("https://open.er-api.com/v6/latest/USD", timeout=8)
+        res.raise_for_status()
+        rates = res.json().get("rates", {})
+        xau_per_usd = float(rates.get("XAU", 0))
+        if xau_per_usd > 0:
+            val = 1.0 / xau_per_usd
+            if val > 500:
+                return val
+    except Exception as e:
+        logging.warning(f"open.er-api XAU fallback failed: {e}")
+
+    raise RuntimeError("ကမ္ဘာ့ရွှေဈေး ရယူ၍ မရပါ။")
 
 
 def generate_rates_image():
@@ -312,7 +340,7 @@ async def rates_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         img_bio = generate_rates_image()
         await update.message.reply_photo(photo=img_bio)
     except Exception as e:
-        logging.error(f"/rates error: {e}")
+        logging.error(f"/rates error: {e}", exc_info=True)
         await update.message.reply_text("လက်ရှိ ငွေလဲနှုန်း ရယူနေစဉ် ခေတ္တအဆင်မပြေဖြစ်နေပါသည်။ ခဏနေ ပြန်စမ်းကြည့်ပါ။")
 
 
@@ -324,7 +352,7 @@ async def gold_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         img_bio = generate_gold_image()
         await update.message.reply_photo(photo=img_bio)
     except Exception as e:
-        logging.error(f"/gold error: {e}")
+        logging.error(f"/gold error: {e}", exc_info=True)
         await update.message.reply_text("လက်ရှိ ရွှေဈေးနှုန်း ရယူနေစဉ် ခေတ္တအဆင်မပြေဖြစ်နေပါသည်။ ခဏနေ ပြန်စမ်းကြည့်ပါ။")
 
 
