@@ -96,3 +96,32 @@ def get_bybit_usdt_mmk():
                 )
                 if prices:
                     mid_prices = prices[1:-1] if len(prices) >= 4 else prices
+                    return sum(mid_prices) / len(mid_prices)
+            except Exception as e:
+                logging.warning(f"Bybit fetch attempt {attempt + 1} failed (side={side_code}): {e}")
+                time.sleep(0.5)
+        return None
+
+    sell_raw = fetch_side("1")
+    buy_raw = fetch_side("0")
+
+    if sell_raw and buy_raw:
+        buy_val = min(buy_raw, sell_raw)
+        sell_val = max(buy_raw, sell_raw)
+
+        try:
+            min_spread_pct = float(os.environ.get("SPREAD_PERCENT", "1.5"))
+        except ValueError:
+            min_spread_pct = 1.5
+
+        current_spread = sell_val - buy_val
+        desired_spread = ((buy_val + sell_val) / 2) * (min_spread_pct / 100.0)
+
+        if current_spread < desired_spread:
+            half_diff = (desired_spread - current_spread) / 2.0
+            buy_val -= half_diff
+            sell_val += half_diff
+
+        return round(buy_val, 2), round(sell_val, 2)
+
+    raise RuntimeError("Bybit P2P မှ လက်ရှိဈေး
