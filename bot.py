@@ -186,34 +186,4 @@ def get_world_gold_usd():
 
 
 def generate_rates_image():
-    usd_buy, usd_sell = get_bybit_usdt_mmk()
-    fx = get_forex_rates()
-
-    currencies = [
-        ("USD (ဒေါ်လာ)", 1.0),
-        ("THB (ထိုင်းဘတ်)", fx["THB"]),
-        ("JPY (ဂျပန်ယန်း)", fx["JPY"]),
-        ("CNY (တရုတ်ယွမ်)", fx["CNY"]),
-        ("MYR (မလေးရှားရင်းဂစ်)", fx["MYR"]),
-        ("SGD (စင်ကာပူဒေါ်လာ)", fx["SGD"]),
-    ]
-
-    W, H = 900, 680
-    img = Image.new("RGB", (W, H), BG_COLOR)
-    draw = ImageDraw.Draw(img)
-
-    title_font = ImageFont.truetype(FONT_PATH, 42)
-    sub_font = ImageFont.truetype(FONT_PATH, 20)
-    box_label_font = ImageFont.truetype(FONT_PATH, 22)
-    box_val_font = ImageFont.truetype(FONT_PATH, 30)
-    header_font = ImageFont.truetype(FONT_PATH, 24)
-    row_font = ImageFont.truetype(FONT_PATH, 25)
-    footer_font = ImageFont.truetype(FONT_PATH, 18)
-
-    now_str = datetime.now(MM_TZ).strftime("%d %b %Y • %I:%M %p")
-    draw.text((40, 30), "Exchange Rates", fill=GOLD_ACCENT, font=title_font)
-    draw.text((40, 82), f"MMK • Updated • {now_str}", fill=TEXT_GRAY, font=sub_font)
-
-    try:
-        logo = Image.open(LOGO_PATH).convert("RGBA").resize((90, 90))
-        img.paste(logo, (W - 130, 25), logo)
+    usd_buy, usd
