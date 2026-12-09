@@ -115,4 +115,217 @@ def get_bybit_usdt_mmk():
 
 
 def get_forex_rates():
-    """USD
+    """USD နှင့် အခြားငွေကြေးများ လက်ရှိလဲလှယ်နှုန်း ရယူခြင်း"""
+    res = requests.get("https://open.er-api.com/v6/latest/USD", timeout=10).json()
+    return res.get("rates", {})
+
+
+def get_world_gold_usd():
+    """ကမ္ဘာ့ရွှေဈေး (1 Troy Ounce in USD) ရယူခြင်း"""
+    res = requests.get(
+        "https://data-asg.goldprice.org/dbXRates/USD",
+        headers={"User-Agent": "Mozilla/5.0"},
+        timeout=10
+    ).json()
+    return float(res["items"][0]["xauPrice"])
+
+
+def generate_rates_image():
+    usd_buy, usd_sell = get_bybit_usdt_mmk()
+    fx = get_forex_rates()
+
+    currencies = [
+        ("USD (ဒေါ်လာ)", 1.0),
+        ("THB (ထိုင်းဘတ်)", fx["THB"]),
+        ("JPY (ဂျပန်ယန်း)", fx["JPY"]),
+        ("CNY (တရုတ်ယွမ်)", fx["CNY"]),
+        ("MYR (မလေးရှားရင်းဂစ်)", fx["MYR"]),
+        ("SGD (စင်ကာပူဒေါ်လာ)", fx["SGD"]),
+    ]
+
+    W, H = 900, 680
+    img = Image.new("RGB", (W, H), BG_COLOR)
+    draw = ImageDraw.Draw(img)
+
+    title_font = ImageFont.truetype(FONT_PATH, 42)
+    sub_font = ImageFont.truetype(FONT_PATH, 20)
+    box_label_font = ImageFont.truetype(FONT_PATH, 22)
+    box_val_font = ImageFont.truetype(FONT_PATH, 30)
+    header_font = ImageFont.truetype(FONT_PATH, 24)
+    row_font = ImageFont.truetype(FONT_PATH, 25)
+    footer_font = ImageFont.truetype(FONT_PATH, 18)
+
+    now_str = datetime.now(MM_TZ).strftime("%d %b %Y • %I:%M %p")
+    draw.text((40, 30), "Exchange Rates", fill=GOLD_ACCENT, font=title_font)
+    draw.text((40, 82), f"MMK • Updated • {now_str}", fill=TEXT_GRAY, font=sub_font)
+
+    try:
+        logo = Image.open(LOGO_PATH).convert("RGBA").resize((90, 90))
+        img.paste(logo, (W - 130, 25), logo)
+    except Exception:
+        pass
+
+    draw.rounded_rectangle([40, 125, W - 40, 225], radius=14, fill=CARD_BG, outline=GOLD_ACCENT, width=2)
+    draw.text((60, 138), "Dollar to MMK (1 USD)", fill=GOLD_ACCENT, font=box_label_font)
+    draw.text((60, 175), f"Buy: {usd_buy:,.2f} MMK", fill=GREEN_BUY, font=box_val_font)
+    draw.text((460, 175), f"Sell: {usd_sell:,.2f} MMK", fill=RED_SELL, font=box_val_font)
+
+    draw.text((50, 255), "Currency", fill=GOLD_ACCENT, font=header_font)
+    draw.text((470, 255), "Buy", fill=GREEN_BUY, font=header_font)
+    draw.text((680, 255), "Sell", fill=RED_SELL, font=header_font)
+    draw.line([(40, 292), (W - 40, 292)], fill=(60, 65, 75), width=2)
+
+    y = 305
+    for idx, (label, rate_to_usd) in enumerate(currencies):
+        if idx % 2 == 1:
+            draw.rectangle([40, y - 5, W - 40, y + 43], fill=ROW_ALT)
+
+        b_val = usd_buy / rate_to_usd
+        s_val = usd_sell / rate_to_usd
+
+        draw.text((50, y), label, fill=TEXT_WHITE, font=row_font)
+        draw.text((470, y), f"{b_val:,.2f}", fill=GREEN_BUY, font=row_font)
+        draw.text((680, y), f"{s_val:,.2f}", fill=RED_SELL, font=row_font)
+        y += 52
+
+    draw.text((40, H - 45), "Market Reference Rates • Type /rates for latest update", fill=TEXT_GRAY, font=footer_font)
+
+    bio = io.BytesIO()
+    img.save(bio, format="PNG")
+    bio.seek(0)
+    return bio
+
+
+def generate_gold_image():
+    usd_buy, usd_sell = get_bybit_usdt_mmk()
+    xau_usd = get_world_gold_usd()
+
+    TICAL_TO_OZ = 0.525
+    k16_buy = xau_usd * TICAL_TO_OZ * usd_buy
+    k16_sell = xau_usd * TICAL_TO_OZ * usd_sell
+
+    k15_buy = k16_buy * (15 / 16)
+    k15_sell = k16_sell * (15 / 16)
+
+    gram_buy = (xau_usd / 31.1035) * usd_buy
+    gram_sell = (xau_usd / 31.1035) * usd_sell
+
+    gold_rows = [
+        ("၁၆ ပဲရည် (အခေါက်ရွှေ - ၁ ကျပ်သား)", k16_buy, k16_sell),
+        ("၁၅ ပဲရည် (၁ ကျပ်သား)", k15_buy, k15_sell),
+        ("အခေါက်ရွှေ (၁ ဂရမ်)", gram_buy, gram_sell),
+    ]
+
+    W, H = 900, 540
+    img = Image.new("RGB", (W, H), BG_COLOR)
+    draw = ImageDraw.Draw(img)
+
+    title_font = ImageFont.truetype(FONT_PATH, 40)
+    sub_font = ImageFont.truetype(FONT_PATH, 20)
+    box_label_font = ImageFont.truetype(FONT_PATH, 22)
+    box_val_font = ImageFont.truetype(FONT_PATH, 28)
+    header_font = ImageFont.truetype(FONT_PATH, 24)
+    row_font = ImageFont.truetype(FONT_PATH, 23)
+    footer_font = ImageFont.truetype(FONT_PATH, 18)
+
+    now_str = datetime.now(MM_TZ).strftime("%d %b %Y • %I:%M %p")
+    draw.text((40, 30), "Myanmar Gold Prices", fill=GOLD_ACCENT, font=title_font)
+    draw.text((40, 82), f"MMK • Updated • {now_str}", fill=TEXT_GRAY, font=sub_font)
+
+    try:
+        logo = Image.open(LOGO_PATH).convert("RGBA").resize((90, 90))
+        img.paste(logo, (W - 130, 25), logo)
+    except Exception:
+        pass
+
+    draw.rounded_rectangle([40, 125, W - 40, 220], radius=14, fill=CARD_BG, outline=GOLD_ACCENT, width=2)
+    draw.text((60, 138), f"World Gold Spot: ${xau_usd:,.2f} / oz", fill=GOLD_ACCENT, font=box_label_font)
+    draw.text((60, 173), f"16K Buy: {k16_buy:,.0f} MMK", fill=GREEN_BUY, font=box_val_font)
+    draw.text((460, 173), f"16K Sell: {k16_sell:,.0f} MMK", fill=RED_SELL, font=box_val_font)
+
+    draw.text((50, 250), "အမျိုးအစား (Weight/Purity)", fill=GOLD_ACCENT, font=header_font)
+    draw.text((470, 250), "Buy (ဝယ်ဈေး)", fill=GREEN_BUY, font=header_font)
+    draw.text((680, 250), "Sell (ရောင်းဈေး)", fill=RED_SELL, font=header_font)
+    draw.line([(40, 287), (W - 40, 287)], fill=(60, 65, 75), width=2)
+
+    y = 302
+    for idx, (label, b_val, s_val) in enumerate(gold_rows):
+        if idx % 2 == 1:
+            draw.rectangle([40, y - 5, W - 40, y + 43], fill=ROW_ALT)
+        draw.text((50, y), label, fill=TEXT_WHITE, font=row_font)
+        draw.text((470, y), f"{b_val:,.0f}", fill=GREEN_BUY, font=row_font)
+        draw.text((680, y), f"{s_val:,.0f}", fill=RED_SELL, font=row_font)
+        y += 55
+
+    draw.text((40, H - 45), "Estimated Market Gold Rates • Type /gold for latest update", fill=TEXT_GRAY, font=footer_font)
+
+    bio = io.BytesIO()
+    img.save(bio, format="PNG")
+    bio.seek(0)
+    return bio
+
+
+async def notify_admin(update: Update, context: ContextTypes.DEFAULT_TYPE, command_name: str):
+    admin_id = get_admin_user_id()
+    user = update.effective_user
+    chat = update.effective_chat
+    if not user or not admin_id or user.id == admin_id:
+        return
+
+    now_str = datetime.now(MM_TZ).strftime("%Y-%m-%d %I:%M:%S %p")
+    username = f"@{user.username}" if user.username else "မရှိပါ"
+    chat_title = chat.title if chat.title else "Private Chat"
+
+    log_msg = (
+        f"👀 <b>ဈေးနှုန်းလာရောက်စစ်ဆေးမှု</b>\n"
+        f"• Command: <code>/{command_name}</code>\n"
+        f"• အမည်: {user.full_name}\n"
+        f"• Username: {username}\n"
+        f"• User ID: <code>{user.id}</code>\n"
+        f"• Group: {chat_title}\n"
+        f"• အချိန်: {now_str}"
+    )
+    try:
+        await context.bot.send_message(chat_id=admin_id, text=log_msg, parse_mode="HTML")
+    except Exception as e:
+        logging.error(f"Admin notify error: {e}")
+
+
+async def rates_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await notify_admin(update, context, "rates")
+    try:
+        img_bio = generate_rates_image()
+        await update.message.reply_photo(photo=img_bio)
+    except Exception as e:
+        logging.error(f"/rates error: {e}")
+        await update.message.reply_text("လက်ရှိ ငွေလဲနှုန်း ရယူနေစဉ် ခေတ္တအဆင်မပြေဖြစ်နေပါသည်။ ခဏနေ ပြန်စမ်းကြည့်ပါ။")
+
+
+async def gold_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await notify_admin(update, context, "gold")
+    try:
+        img_bio = generate_gold_image()
+        await update.message.reply_photo(photo=img_bio)
+    except Exception as e:
+        logging.error(f"/gold error: {e}")
+        await update.message.reply_text("လက်ရှိ ရွှေဈေးနှုန်း ရယူနေစဉ် ခေတ္တအဆင်မပြေဖြစ်နေပါသည်။ ခဏနေ ပြန်စမ်းကြည့်ပါ။")
+
+
+def main():
+    try:
+        if not BOT_TOKEN:
+            raise ValueError("BOT_TOKEN environment variable is missing!")
+        app = Application.builder().token(BOT_TOKEN).build()
+        app.add_handler(CommandHandler("rates", rates_command))
+        app.add_handler(CommandHandler("gold", gold_command))
+        start_health_server()
+        print("Bot is running...", flush=True)
+        app.run_polling(drop_pending_updates=True)
+    except Exception:
+        print("FATAL ERROR IN BOT:", flush=True)
+        traceback.print_exc()
+        raise
+
+
+if __name__ == "__main__":
+    main()
