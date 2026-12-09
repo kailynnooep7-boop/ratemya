@@ -1,5 +1,62 @@
+import io
+import os
+import time
+import logging
+import threading
+import traceback
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from datetime import datetime, timezone, timedelta
+import requests
+from PIL import Image, ImageDraw, ImageFont
+from telegram import Update
+from telegram.ext import Application, CommandHandler, ContextTypes
+
+# ================= Environment Variables =================
+BOT_TOKEN = os.environ.get("BOT_TOKEN", "").strip()
+ADMIN_USER_ID_RAW = os.environ.get("ADMIN_USER_ID", "0").strip()
+FONT_PATH = "font.ttf"
+LOGO_PATH = "logo.png"
+# =========================================================
+
+logging.basicConfig(level=logging.INFO)
+MM_TZ = timezone(timedelta(hours=6, minutes=30))
+
+BG_COLOR = (15, 17, 21)
+CARD_BG = (24, 27, 33)
+ROW_ALT = (30, 34, 42)
+GOLD_ACCENT = (234, 179, 8)
+TEXT_WHITE = (245, 245, 245)
+TEXT_GRAY = (160, 165, 175)
+GREEN_BUY = (34, 197, 94)    # Buy ဘက်ခြမ်း အစိမ်းရောင်
+RED_SELL = (239, 68, 68)     # Sell ဘက်ခြမ်း အနီရောင်
+
+
+def get_admin_user_id() -> int:
+    try:
+        return int(ADMIN_USER_ID_RAW)
+    except ValueError:
+        return 0
+
+
+class HealthHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-type", "text/plain")
+        self.end_headers()
+        self.wfile.write(b"OK")
+
+    def log_message(self, format, *args):
+        return
+
+
+def start_health_server():
+    port = int(os.environ.get("PORT", "10000"))
+    server = HTTPServer(("0.0.0.0", port), HealthHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+
 def get_bybit_usdt_mmk():
-    """Bybit P2P မှ Buy နှင့် Sell နှစ်ခုလုံးကို Real-time ရယူပြီး ကွာဟချက်ကို ညှိပေးခြင်း"""
+    """Bybit P2P မှ Buy နှင့် Sell နှစ်ခုလုံးကို Real-time ရယူပြီး ကွာဟချက် ညှိပေးခြင်း"""
     url = "https://api2.bybit.com/fiat/otc/item/online"
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
@@ -29,7 +86,6 @@ def get_bybit_usdt_mmk():
                 items = data.get("result", {}).get("items", [])
                 prices = sorted([float(item["price"]) for item in items if float(item.get("price", 0)) > 1000])
                 if prices:
-                    # အစွန်းထွက်တန်ဖိုးများကို ဖယ်ပြီး အလယ်ပိုင်း offer များ၏ ပျမ်းမျှကို ယူခြင်း
                     mid_prices = prices[1:-1] if len(prices) >= 4 else prices
                     return sum(mid_prices) / len(mid_prices)
             except Exception as e:
@@ -44,8 +100,7 @@ def get_bybit_usdt_mmk():
         buy_val = min(buy_raw, sell_raw)
         sell_val = max(buy_raw, sell_raw)
 
-        # ပုံအဟောင်းကဲ့သို့ Buy နှင့် Sell ကွာဟချက် (ဥပမာ 1.5% ခန့်) ရှိစေလိုပါက လိုအပ်သလို ချိန်ညှိနိုင်သည်
-        min_spread_pct = float(os.environ.get("SPREAD_PERCENT", "1.5"))  # ဥပမာ 1.5%
+        min_spread_pct = float(os.environ.get("SPREAD_PERCENT", "1.5"))
         current_spread = sell_val - buy_val
         desired_spread = ((buy_val + sell_val) / 2) * (min_spread_pct / 100.0)
 
@@ -57,3 +112,7 @@ def get_bybit_usdt_mmk():
         return round(buy_val, 2), round(sell_val, 2)
 
     raise RuntimeError("Bybit P2P မှ လက်ရှိဈေးနှုန်း ရယူ၍ မရပါ။")
+
+
+def get_forex_rates():
+    """USD
