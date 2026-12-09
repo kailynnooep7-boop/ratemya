@@ -11,8 +11,8 @@ from telegram import Update
 from telegram.ext import Application, CommandHandler, ContextTypes
 
 # ================= Environment Variables =================
-BOT_TOKEN = os.environ.get("9029378042:AAHaUuGsbmQfSO0Upol7woI0i_IVuDlDsE8", "")
-ADMIN_USER_ID = int(os.environ.get("5151772457", "0"))
+BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
+ADMIN_USER_ID = int(os.environ.get("ADMIN_USER_ID", "0"))
 FONT_PATH = "font.ttf"
 LOGO_PATH = "logo.png"
 # =========================================================
