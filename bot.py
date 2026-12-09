@@ -1,6 +1,7 @@
 import io
 import os
 import time
+import asyncio
 import logging
 import threading
 import traceback
@@ -32,6 +33,14 @@ TEXT_WHITE = (245, 245, 245)
 TEXT_GRAY = (160, 165, 175)
 GREEN_BUY = (34, 197, 94)
 RED_SELL = (239, 68, 68)
+
+# Cache for resilience when external APIs slow down or temporarily block
+CACHE = {
+    "usd_mmk": None,      # (buy_val, sell_val, timestamp)
+    "forex": None,        # (rates_dict, timestamp)
+    "gold_spot": None,    # (xau_usd, timestamp)
+}
+GEN_LOCK = asyncio.Lock()
 
 
 def safe_float(env_name: str, default_val: float) -> float:
@@ -99,21 +108,19 @@ def get_bybit_usdt_mmk():
             "authMaker": False,
             "canTrade": False,
         }
-        for attempt in range(2):
-            try:
-                res = requests.post(url, json=payload, headers=headers, timeout=8)
-                res.raise_for_status()
-                data = res.json()
-                items = data.get("result", {}).get("items", [])
-                prices = sorted(
-                    [float(item["price"]) for item in items if float(item.get("price", 0)) > 1000]
-                )
-                if prices:
-                    mid_prices = prices[1:-1] if len(prices) >= 4 else prices
-                    return sum(mid_prices) / len(mid_prices)
-            except Exception as e:
-                logging.warning(f"Bybit fetch attempt {attempt + 1} failed (side={side_code}): {e}")
-                time.sleep(0.5)
+        try:
+            res = requests.post(url, json=payload, headers=headers, timeout=4)
+            res.raise_for_status()
+            data = res.json()
+            items = data.get("result", {}).get("items", [])
+            prices = sorted(
+                [float(item["price"]) for item in items if float(item.get("price", 0)) > 1000]
+            )
+            if prices:
+                mid_prices = prices[1:-1] if len(prices) >= 4 else prices
+                return sum(mid_prices) / len(mid_prices)
+        except Exception as e:
+            logging.warning(f"Bybit fetch failed (side={side_code}): {e}")
         return None
 
     sell_raw = fetch_side("1")
@@ -133,18 +140,39 @@ def get_bybit_usdt_mmk():
             sell_val += half_diff
 
         fx_scale = safe_float("FX_SCALE", 0.99)
-        buy_val *= fx_scale
-        sell_val *= fx_scale
+        buy_val = round(buy_val * fx_scale, 2)
+        sell_val = round(sell_val * fx_scale, 2)
 
-        return round(buy_val, 2), round(sell_val, 2)
+        CACHE["usd_mmk"] = (buy_val, sell_val, time.time())
+        return buy_val, sell_val
+
+    if CACHE["usd_mmk"] is not None:
+        cached_buy, cached_sell, ts = CACHE["usd_mmk"]
+        age_sec = int(time.time() - ts)
+        logging.warning(f"Using cached Bybit USD/MMK rate (age={age_sec}s)")
+        return cached_buy, cached_sell
 
     raise RuntimeError("Bybit P2P မှ လက်ရှိဈေးနှုန်း ရယူ၍ မရပါ။")
 
 
 def get_forex_rates():
-    res = requests.get("https://open.er-api.com/v6/latest/USD", timeout=8)
-    res.raise_for_status()
-    return res.json().get("rates", {})
+    try:
+        res = requests.get("https://open.er-api.com/v6/latest/USD", timeout=4)
+        res.raise_for_status()
+        rates = res.json().get("rates", {})
+        if rates:
+            CACHE["forex"] = (rates, time.time())
+            return rates
+    except Exception as e:
+        logging.warning(f"Forex API failed: {e}")
+
+    if CACHE["forex"] is not None:
+        cached_rates, ts = CACHE["forex"]
+        age_sec = int(time.time() - ts)
+        logging.warning(f"Using cached Forex rates (age={age_sec}s)")
+        return cached_rates
+
+    raise RuntimeError("Forex rates ရယူ၍ မရပါ။")
 
 
 def get_world_gold_usd():
@@ -165,7 +193,7 @@ def get_world_gold_usd():
                 "Accept": "application/json, text/plain, */*",
                 "Referer": "https://goldprice.org/",
             },
-            timeout=8,
+            timeout=4,
         )
         res.raise_for_status()
         data = res.json()
@@ -173,20 +201,28 @@ def get_world_gold_usd():
         if items and "xauPrice" in items[0]:
             val = float(items[0]["xauPrice"])
             if val > 500:
+                CACHE["gold_spot"] = (val, time.time())
                 return val
     except Exception as e:
         logging.warning(f"goldprice.org failed: {e}")
 
     try:
-        res = requests.get("https://freegoldapi.com/data/latest.json", timeout=8)
+        res = requests.get("https://freegoldapi.com/data/latest.json", timeout=4)
         res.raise_for_status()
         rows = res.json()
         if isinstance(rows, list) and rows:
             val = float(rows[-1].get("price", 0))
             if val > 500:
+                CACHE["gold_spot"] = (val, time.time())
                 return val
     except Exception as e:
         logging.warning(f"freegoldapi fallback failed: {e}")
+
+    if CACHE["gold_spot"] is not None:
+        cached_spot, ts = CACHE["gold_spot"]
+        age_sec = int(time.time() - ts)
+        logging.warning(f"Using cached Gold Spot (age={age_sec}s)")
+        return cached_spot
 
     raise RuntimeError("ကမ္ဘာ့ရွှေဈေး ရယူ၍ မရပါ။")
 
@@ -197,11 +233,11 @@ def generate_rates_image():
 
     currencies = [
         ("USD (ဒေါ်လာ)", 1.0),
-        ("THB (ထိုင်းဘတ်)", fx["THB"]),
-        ("JPY (ဂျပန်ယန်း)", fx["JPY"]),
-        ("CNY (တရုတ်ယွမ်)", fx["CNY"]),
-        ("MYR (မလေးရှားရင်းဂစ်)", fx["MYR"]),
-        ("SGD (စင်ကာပူဒေါ်လာ)", fx["SGD"]),
+        ("THB (ထိုင်းဘတ်)", fx.get("THB", 33.8)),
+        ("JPY (ဂျပန်ယန်း)", fx.get("JPY", 150.0)),
+        ("CNY (တရုတ်ယွမ်)", fx.get("CNY", 7.2)),
+        ("MYR (မလေးရှားရင်းဂစ်)", fx.get("MYR", 4.2)),
+        ("SGD (စင်ကာပူဒေါ်လာ)", fx.get("SGD", 1.33)),
     ]
 
     W, H = 900, 680
@@ -362,24 +398,26 @@ async def rates_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.message:
         return
     await notify_admin(update, context, "rates")
-    try:
-        img_bio = generate_rates_image()
-        await update.message.reply_photo(photo=img_bio)
-    except Exception as e:
-        logging.error(f"/rates error: {e}", exc_info=True)
-        await update.message.reply_text("လက်ရှိ ငွေလဲနှုန်း ရယူနေစဉ် ခေတ္တအဆင်မပြေဖြစ်နေပါသည်။ ခဏနေ ပြန်စမ်းကြည့်ပါ။")
+    async with GEN_LOCK:
+        try:
+            img_bio = await asyncio.to_thread(generate_rates_image)
+            await update.message.reply_photo(photo=img_bio)
+        except Exception as e:
+            logging.error(f"/rates error: {e}", exc_info=True)
+            await update.message.reply_text("လက်ရှိ ငွေလဲနှုန်း ရယူနေစဉ် ခေတ္တအဆင်မပြေဖြစ်နေပါသည်။ ခဏနေ ပြန်စမ်းကြည့်ပါ။")
 
 
 async def gold_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.message:
         return
     await notify_admin(update, context, "gold")
-    try:
-        img_bio = generate_gold_image()
-        await update.message.reply_photo(photo=img_bio)
-    except Exception as e:
-        logging.error(f"/gold error: {e}", exc_info=True)
-        await update.message.reply_text("လက်ရှိ ရွှေဈေးနှုန်း ရယူနေစဉ် ခေတ္တအဆင်မပြေဖြစ်နေပါသည်။ ခဏနေ ပြန်စမ်းကြည့်ပါ။")
+    async with GEN_LOCK:
+        try:
+            img_bio = await asyncio.to_thread(generate_gold_image)
+            await update.message.reply_photo(photo=img_bio)
+        except Exception as e:
+            logging.error(f"/gold error: {e}", exc_info=True)
+            await update.message.reply_text("လက်ရှိ ရွှေဈေးနှုန်း ရယူနေစဉ် ခေတ္တအဆင်မပြေဖြစ်နေပါသည်။ ခဏနေ ပြန်စမ်းကြည့်ပါ။")
 
 
 def main():
