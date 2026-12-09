@@ -10,6 +10,7 @@ from datetime import datetime, timezone, timedelta
 import requests
 from PIL import Image, ImageDraw, ImageFont
 from telegram import Update
+from telegram.error import TimedOut, NetworkError
 from telegram.ext import Application, CommandHandler, ContextTypes
 
 # ================= Environment Variables =================
@@ -42,7 +43,6 @@ DEFAULT_FOREX = {
     "SGD": 1.33,
 }
 
-# Shared cache updated both on-demand and by background poller
 CACHE = {
     "usd_mmk": None,      # (buy_val, sell_val, timestamp)
     "forex": None,        # (rates_dict, timestamp)
@@ -412,6 +412,20 @@ def generate_gold_image():
     return bio
 
 
+async def send_photo_with_retry(update: Update, img_bio: io.BytesIO, max_retries: int = 2):
+    for attempt in range(max_retries + 1):
+        try:
+            img_bio.seek(0)
+            await update.message.reply_photo(photo=img_bio)
+            return
+        except (TimedOut, NetworkError) as e:
+            logging.warning(f"reply_photo timeout/network (attempt {attempt + 1}): {e}")
+            if attempt < max_retries:
+                await asyncio.sleep(1.0)
+            else:
+                raise
+
+
 async def send_admin_log(context: ContextTypes.DEFAULT_TYPE, log_msg: str):
     admin_id = get_admin_user_id()
     if not admin_id:
@@ -448,31 +462,38 @@ def schedule_admin_notify(update: Update, context: ContextTypes.DEFAULT_TYPE, co
 async def rates_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.message:
         return
+    logging.info(f"Received /rates from chat={update.effective_chat.id if update.effective_chat else 'unknown'}")
     schedule_admin_notify(update, context, "rates")
     async with IMG_LOCK:
         try:
             img_bio = await asyncio.to_thread(generate_rates_image)
-            await update.message.reply_photo(photo=img_bio)
+            await send_photo_with_retry(update, img_bio)
         except Exception as e:
             logging.error(f"/rates error: {e}", exc_info=True)
-            await update.message.reply_text("လက်ရှိ ငွေလဲနှုန်း ရယူနေစဉ် ခေတ္တအဆင်မပြေဖြစ်နေပါသည်။ ခဏနေ ပြန်စမ်းကြည့်ပါ။")
+            try:
+                await update.message.reply_text("လက်ရှိ ငွေလဲနှုန်း ရယူနေစဉ် ခေတ္တအဆင်မပြေဖြစ်နေပါသည်။ ခဏနေ ပြန်စမ်းကြည့်ပါ။")
+            except Exception:
+                pass
 
 
 async def gold_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.message:
         return
+    logging.info(f"Received /gold from chat={update.effective_chat.id if update.effective_chat else 'unknown'}")
     schedule_admin_notify(update, context, "gold")
     async with IMG_LOCK:
         try:
             img_bio = await asyncio.to_thread(generate_gold_image)
-            await update.message.reply_photo(photo=img_bio)
+            await send_photo_with_retry(update, img_bio)
         except Exception as e:
             logging.error(f"/gold error: {e}", exc_info=True)
-            await update.message.reply_text("လက်ရှိ ရွှေဈေးနှုန်း ရယူနေစဉ် ခေတ္တအဆင်မပြေဖြစ်နေပါသည်။ ခဏနေ ပြန်စမ်းကြည့်ပါ။")
+            try:
+                await update.message.reply_text("လက်ရှိ ရွှေဈေးနှုန်း ရယူနေစဉ် ခေတ္တအဆင်မပြေဖြစ်နေပါသည်။ ခဏနေ ပြန်စမ်းကြည့်ပါ။")
+            except Exception:
+                pass
 
 
 async def background_refresher(app: Application):
-    # Warm up cache immediately at startup
     try:
         await asyncio.to_thread(fetch_bybit_usdt_mmk_live)
         await asyncio.to_thread(fetch_forex_rates_live)
@@ -486,6 +507,7 @@ async def background_refresher(app: Application):
             await asyncio.to_thread(fetch_bybit_usdt_mmk_live)
             await asyncio.to_thread(fetch_forex_rates_live)
             await asyncio.to_thread(fetch_world_gold_usd_live)
+            logging.info("Background cache refresh completed.")
         except Exception as e:
             logging.warning(f"Background refresh warning: {e}")
 
@@ -508,7 +530,7 @@ def main():
         app.add_handler(CommandHandler("rates", rates_command))
         app.add_handler(CommandHandler("gold", gold_command))
         print("Bot is running...", flush=True)
-        app.run_polling(drop_pending_updates=True, allowed_updates=Update.ALL_TYPES)
+        app.run_polling(drop_pending_updates=False, allowed_updates=Update.ALL_TYPES)
     except Exception:
         print("FATAL ERROR IN BOT:", flush=True)
         traceback.print_exc()
