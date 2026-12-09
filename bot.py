@@ -142,7 +142,6 @@ def get_forex_rates():
 
 
 def get_world_gold_usd():
-    """ကမ္ဘာ့ရွှေဈေး (1 Troy Ounce in USD) ကို ရယူခြင်း"""
     override_raw = os.environ.get("GOLD_SPOT_OVERRIDE", "").strip()
     if override_raw:
         try:
@@ -218,78 +217,3 @@ def generate_rates_image():
     try:
         logo = Image.open(LOGO_PATH).convert("RGBA").resize((90, 90))
         img.paste(logo, (W - 130, 25), logo)
-    except Exception:
-        pass
-
-    draw.rounded_rectangle([40, 125, W - 40, 225], radius=14, fill=CARD_BG, outline=GOLD_ACCENT, width=2)
-    draw.text((60, 138), "Dollar to MMK (1 USD)", fill=GOLD_ACCENT, font=box_label_font)
-    draw.text((60, 175), f"Buy: {usd_buy:,.2f} MMK", fill=GREEN_BUY, font=box_val_font)
-    draw.text((460, 175), f"Sell: {usd_sell:,.2f} MMK", fill=RED_SELL, font=box_val_font)
-
-    draw.text((50, 255), "Currency", fill=GOLD_ACCENT, font=header_font)
-    draw.text((470, 255), "Buy", fill=GREEN_BUY, font=header_font)
-    draw.text((680, 255), "Sell", fill=RED_SELL, font=header_font)
-    draw.line([(40, 292), (W - 40, 292)], fill=(60, 65, 75), width=2)
-
-    y = 305
-    for idx, (label, rate_to_usd) in enumerate(currencies):
-        if idx % 2 == 1:
-            draw.rectangle([40, y - 5, W - 40, y + 43], fill=ROW_ALT)
-
-        b_val = usd_buy / rate_to_usd
-        s_val = usd_sell / rate_to_usd
-
-        draw.text((50, y), label, fill=TEXT_WHITE, font=row_font)
-        draw.text((470, y), f"{b_val:,.2f}", fill=GREEN_BUY, font=row_font)
-        draw.text((680, y), f"{s_val:,.2f}", fill=RED_SELL, font=row_font)
-        y += 52
-
-    draw.text((40, H - 45), "Market Reference Rates • Type /rates for latest update", fill=TEXT_GRAY, font=footer_font)
-
-    bio = io.BytesIO()
-    img.save(bio, format="PNG")
-    bio.seek(0)
-    bio.name = "rates.png"
-    return bio
-
-
-def generate_gold_image():
-    usd_buy, usd_sell = get_bybit_usdt_mmk()
-    xau_usd = get_world_gold_usd()
-
-    try:
-        gold_scale = float(os.environ.get("GOLD_SCALE", "0.73"))
-    except ValueError:
-        gold_scale = 0.73
-
-    TICAL_TO_OZ = 0.525
-    TICAL_GRAMS = 16.329
-
-    k16_buy = xau_usd * TICAL_TO_OZ * usd_buy * gold_scale
-    k16_sell = xau_usd * TICAL_TO_OZ * usd_sell * gold_scale
-
-    k15_buy = k16_buy * (15 / 16)
-    k15_sell = k16_sell * (15 / 16)
-
-    gram_buy = k16_buy / TICAL_GRAMS
-    gram_sell = k16_sell / TICAL_GRAMS
-
-    gold_rows = [
-        ("၁၆ ပဲရည် (အခေါက်ရွှေ - ၁ ကျပ်သား)", k16_buy, k16_sell),
-        ("၁၅ ပဲရည် (၁ ကျပ်သား)", k15_buy, k15_sell),
-        ("အခေါက်ရွှေ (၁ ဂရမ်)", gram_buy, gram_sell),
-    ]
-
-    W, H = 900, 540
-    img = Image.new("RGB", (W, H), BG_COLOR)
-    draw = ImageDraw.Draw(img)
-
-    title_font = ImageFont.truetype(FONT_PATH, 40)
-    sub_font = ImageFont.truetype(FONT_PATH, 20)
-    box_label_font = ImageFont.truetype(FONT_PATH, 22)
-    box_val_font = ImageFont.truetype(FONT_PATH, 28)
-    header_font = ImageFont.truetype(FONT_PATH, 24)
-    row_font = ImageFont.truetype(FONT_PATH, 23)
-    footer_font = ImageFont.truetype(FONT_PATH, 18)
-
-    now_
