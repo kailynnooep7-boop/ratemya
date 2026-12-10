@@ -46,6 +46,10 @@ DEFAULT_FOREX = {
     "SGD": 1.33,
 }
 
+# Reasonable sanity range for XAU/USD spot price per troy ounce
+MIN_VALID_GOLD_SPOT = 1000.0
+MAX_VALID_GOLD_SPOT = 15000.0
+
 CACHE = {
     "usd_mmk": None,
     "forex": None,
@@ -80,6 +84,10 @@ def load_font(size: int):
     except Exception as e:
         logging.warning(f"Font load fallback ({FONT_PATH}): {e}")
     return ImageFont.load_default()
+
+
+def is_valid_gold_spot(val: float) -> bool:
+    return MIN_VALID_GOLD_SPOT <= val <= MAX_VALID_GOLD_SPOT
 
 
 class HealthHandler(BaseHTTPRequestHandler):
@@ -134,7 +142,7 @@ def fetch_bybit_usdt_mmk_live():
             "canTrade": False,
         }
         try:
-            res = requests.post(url, json=payload, headers=headers, timeout=3)
+            res = requests.post(url, json=payload, headers=headers, timeout=4)
             res.raise_for_status()
             data = res.json()
             items = data.get("result", {}).get("items", [])
@@ -194,7 +202,7 @@ def get_usd_mmk_fast():
 
 def fetch_forex_rates_live():
     try:
-        res = requests.get("https://open.er-api.com/v6/latest/USD", timeout=3)
+        res = requests.get("https://open.er-api.com/v6/latest/USD", timeout=4)
         res.raise_for_status()
         rates = res.json().get("rates", {})
         if rates:
@@ -222,28 +230,74 @@ def get_forex_fast():
     return DEFAULT_FOREX.copy()
 
 
+def _fetch_gold_freegoldapi():
+    res = requests.get("https://freegoldapi.com/data/latest.json", timeout=4)
+    res.raise_for_status()
+    rows = res.json()
+    if isinstance(rows, list) and rows:
+        val = float(rows[-1].get("price", 0))
+        if is_valid_gold_spot(val):
+            return val
+    return None
+
+
+def _fetch_gold_swissquote():
+    url = "https://forex-data-feed.swissquote.com/public-quotes/bboquotes/instrument/XAU/USD"
+    res = requests.get(url, timeout=4)
+    res.raise_for_status()
+    data = res.json()
+    prices = []
+    if isinstance(data, list):
+        for entry in data:
+            for item in entry.get("spreadProfilePrices", []):
+                bid = float(item.get("bid", 0) or 0)
+                ask = float(item.get("ask", 0) or 0)
+                if is_valid_gold_spot(bid) and is_valid_gold_spot(ask):
+                    prices.append((bid + ask) / 2.0)
+                elif is_valid_gold_spot(bid):
+                    prices.append(bid)
+                elif is_valid_gold_spot(ask):
+                    prices.append(ask)
+    if prices:
+        return sum(prices) / len(prices)
+    return None
+
+
+def _fetch_gold_paxg_coingecko():
+    url = "https://api.coingecko.com/api/v3/simple/price"
+    res = requests.get(url, params={"ids": "pax-gold", "vs_currencies": "usd"}, timeout=4)
+    res.raise_for_status()
+    val = float(res.json().get("pax-gold", {}).get("usd", 0) or 0)
+    if is_valid_gold_spot(val):
+        return val
+    return None
+
+
 def fetch_world_gold_usd_live():
     override_raw = os.environ.get("GOLD_SPOT_OVERRIDE", "").strip()
     if override_raw:
         try:
             val = float(override_raw)
-            if val > 500:
+            if is_valid_gold_spot(val):
                 CACHE["gold_spot"] = (val, time.time())
                 return val
         except ValueError:
             pass
 
-    try:
-        res = requests.get("https://freegoldapi.com/data/latest.json", timeout=3)
-        res.raise_for_status()
-        rows = res.json()
-        if isinstance(rows, list) and rows:
-            val = float(rows[-1].get("price", 0))
-            if val > 500:
+    fetchers = (
+        ("swissquote", _fetch_gold_swissquote),
+        ("coingecko_paxg", _fetch_gold_paxg_coingecko),
+        ("freegoldapi", _fetch_gold_freegoldapi),
+    )
+
+    for name, fn in fetchers:
+        try:
+            val = fn()
+            if val is not None and is_valid_gold_spot(val):
                 CACHE["gold_spot"] = (val, time.time())
                 return val
-    except Exception as e:
-        logging.warning(f"freegoldapi error: {e}")
+        except Exception as e:
+            logging.warning(f"Gold source ({name}) error: {e}")
 
     return None
 
@@ -251,18 +305,19 @@ def fetch_world_gold_usd_live():
 def get_gold_spot_fast():
     if CACHE["gold_spot"] is not None:
         spot, ts = CACHE["gold_spot"]
-        if (time.time() - ts) < 180:
+        if is_valid_gold_spot(spot) and (time.time() - ts) < 180:
             return spot
 
     live = fetch_world_gold_usd_live()
-    if live:
+    if live is not None:
         return live
 
     if CACHE["gold_spot"] is not None:
         spot, _ = CACHE["gold_spot"]
-        return spot
+        if is_valid_gold_spot(spot):
+            return spot
 
-    return 5059.30
+    return 3770.0
 
 
 def generate_rates_image():
