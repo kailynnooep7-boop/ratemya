@@ -317,7 +317,7 @@ def get_gold_spot_fast():
         if is_valid_gold_spot(spot):
             return spot
 
-    return 3770.0
+    return 3774.13
 
 
 def generate_rates_image():
@@ -391,7 +391,7 @@ def generate_rates_image():
 def generate_gold_image():
     usd_buy, usd_sell = get_usd_mmk_fast()
     xau_usd = get_gold_spot_fast()
-    gold_scale = safe_float("GOLD_SCALE", 0.73)
+    gold_scale = safe_float("GOLD_SCALE", 1.0)
 
     TICAL_TO_OZ = 0.525
     TICAL_GRAMS = 16.329
